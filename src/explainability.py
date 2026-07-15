@@ -7,15 +7,15 @@ opaque score into a readable explanation.
 """
 
 import pandas as pd
-
+import numpy as np
 
 def explain_recommendation(query_row: pd.Series, candidate_row: pd.Series, score_row: pd.Series) -> dict:
-    query_genres = set(query_row["genres"]) if isinstance(query_row["genres"], list) else set()
-    cand_genres = set(candidate_row["genres"]) if isinstance(candidate_row["genres"], list) else set()
+    query_genres = set(query_row["genres"]) if isinstance(query_row["genres"], (list, tuple, np.ndarray)) else set()
+    cand_genres = set(candidate_row["genres"]) if isinstance(candidate_row["genres"], (list, tuple, np.ndarray)) else set()
     shared_genres = sorted(query_genres & cand_genres)
 
-    query_keywords = set(query_row["keywords"]) if isinstance(query_row["keywords"], list) else set()
-    cand_keywords = set(candidate_row["keywords"]) if isinstance(candidate_row["keywords"], list) else set()
+    query_keywords = set(query_row["keywords"]) if isinstance(query_row["keywords"], (list, tuple, np.ndarray)) else set()
+    cand_keywords = set(candidate_row["keywords"]) if isinstance(candidate_row["keywords"], (list, tuple, np.ndarray)) else set()
     shared_keywords = sorted(query_keywords & cand_keywords)
 
     same_director = (
@@ -38,14 +38,39 @@ def explain_recommendation(query_row: pd.Series, candidate_row: pd.Series, score
 
 
 def format_explanation(explanation: dict) -> str:
-    """Converts the explanation dict into a readable sentence for the Streamlit UI."""
     parts = []
-    if explanation["shared_genres"]:
-        parts.append(f"shared genre ({', '.join(explanation['shared_genres'])})")
-    if explanation["same_director"]:
-        parts.append(f"same director ({explanation['same_director']})")
-    if explanation["shared_keywords"]:
-        parts.append(f"shared keywords ({', '.join(explanation['shared_keywords'])})")
 
-    reason = ", ".join(parts) if parts else "semantic similarity of the synopsis"
-    return f"{explanation['title']} -> recommended for : {reason} (score {explanation['hybrid_score']})"
+    # Semantic signal
+    sem = explanation["contributions"]["semantic_similarity"]
+    if sem >= 0.7:
+        parts.append("very similar story and themes")
+    elif sem >= 0.5:
+        parts.append("semantic similarity")
+
+    # Genres
+    if explanation["shared_genres"]:
+        parts.append(
+            f"shared genres: {', '.join(explanation['shared_genres'])}"
+        )
+
+    # Keywords
+    if explanation["shared_keywords"]:
+        parts.append(
+            f"shared themes: {', '.join(explanation['shared_keywords'][:3])}"
+        )
+
+    # Director
+    if explanation["same_director"]:
+        parts.append(
+            f"same director ({explanation['same_director']})"
+        )
+
+    # Quality
+    if explanation["contributions"]["quality_score"] > 8:
+        parts.append("high-quality movie")
+
+    return (
+        f"{explanation['title']} -> recommended because of "
+        + "; ".join(parts)
+        + f" (hybrid score: {explanation['hybrid_score']})"
+    )

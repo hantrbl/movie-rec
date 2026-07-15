@@ -1,8 +1,7 @@
 """
-Modules 4-5-6 — candidate generation, hybrid ranking, MMR diversification.
+Candidate generation, hybrid ranking, MMR diversification.
 
-One file since these are stages of the same pipeline (see recommend() at
-the bottom) -- but each function still works standalone / is testable on
+One file since these are stages of the same pipeline but each function still works standalone / is testable on
 its own.
 """
 
@@ -14,25 +13,23 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 def build_metadata_soup(row) -> str:
     """Genres/keywords/director -> single-token tags (spaces -> _), so
-    CountVectorizer treats "science fiction" as one tag, not two words."""
-    genres = row["genres"] if isinstance(row["genres"], list) else []
-    keywords = row["keywords"] if isinstance(row["keywords"], list) else []
+    CountVectorizer treats "science fiction" as one tag."""
+    genres = list(row["genres"]) if isinstance(row["genres"], (list, tuple, np.ndarray)) else []
+    keywords = list(row["keywords"]) if isinstance(row["keywords"], (list, tuple, np.ndarray)) else []
     director = [row["director"]] if row.get("director") else []
     tags = [t.replace(" ", "_").lower() for t in (genres + keywords + director)]
     return " ".join(tags)
 
 
 def build_metadata_matrix(df: pd.DataFrame):
-    """Multi-hot vectors for genres+keywords+director. Binary, not TF-IDF --
-    these are categorical tags, not free text, so presence/absence is what
-    matters, not frequency."""
+    """Multi-hot vectors for genres+keywords+director."""
     soup = df.apply(build_metadata_soup, axis=1)
     vectorizer = CountVectorizer(binary=True)
     matrix = vectorizer.fit_transform(soup)
     return matrix, vectorizer
 
 
-# Module 4 — candidate generation (top-200 by semantic similarity)
+# candidate generation (top-200 by semantic similarity)
 
 def generate_candidates(query_idx: int, embedding_matrix: np.ndarray, top_k: int = 200):
     """Top_k closest films semantically (excluding the query itself),
@@ -48,17 +45,17 @@ def generate_candidates(query_idx: int, embedding_matrix: np.ndarray, top_k: int
     return candidate_idx, sims
 
 
-# Module 5 — hybrid ranking: 70% semantic + 20% metadata + 10% quality
+# hybrid ranking: 70% semantic + 20% metadata + 10% quality
 
 DISCOVERY_PROFILES = {
     "safe":        {"w_semantic": 0.75, "w_metadata": 0.15, "w_quality": 0.10, "popularity_penalty": 0.0},
     "balanced":    {"w_semantic": 0.70, "w_metadata": 0.20, "w_quality": 0.10, "popularity_penalty": 0.0},
-    "hidden_gems": {"w_semantic": 0.70, "w_metadata": 0.20, "w_quality": 0.10, "popularity_penalty": 0.35},
+    "hidden_gems": {"w_semantic": 0.70, "w_metadata": 0.20, "w_quality": 0.10, "popularity_penalty": 0.5},
 }
 
 
 def _normalize(values: np.ndarray) -> np.ndarray:
-    """Min-max to [0,1] -- needed before summing signals on different
+    """Min-max to [0,1] : needed before summing signals on different
     scales (cosine sim [0,1] vs quality [0,10])."""
     vmin, vmax = values.min(), values.max()
     if vmax - vmin < 1e-9:
@@ -75,9 +72,10 @@ def compute_hybrid_scores(
     popularity: np.ndarray,
     profile: str = "balanced",
 ) -> pd.DataFrame:
-    """Hybrid score per candidate. hidden_gems' popularity_penalty never
-    touches the semantic score itself -- subtracted AFTER normalization,
-    so it only reorders the final list, doesn't change base relevance."""
+    """Compute the hybrid score for each candidate.
+
+    In hidden_gems mode, popularity is only used to slightly reorder the final
+    recommendations. Semantic similarity remains the main ranking signal."""
     weights = DISCOVERY_PROFILES[profile]
 
     sem = semantic_sims[candidate_idx]
@@ -85,11 +83,15 @@ def compute_hybrid_scores(
     quality = quality_scores[candidate_idx]
     pop = popularity[candidate_idx]
 
+    # Normalize popularity using the whole catalog
+    catalog_popularity = _normalize(np.log1p(popularity))
+    pop_penalty = catalog_popularity[candidate_idx]
+
     score = (
         weights["w_semantic"] * _normalize(sem)
         + weights["w_metadata"] * _normalize(meta)
         + weights["w_quality"] * _normalize(quality)
-        - weights["popularity_penalty"] * _normalize(pop)
+        - weights["popularity_penalty"] * pop_penalty
     )
 
     return pd.DataFrame({
@@ -102,7 +104,7 @@ def compute_hybrid_scores(
     }).sort_values("hybrid_score", ascending=False).reset_index(drop=True)
 
 
-# Module 6 — MMR diversification
+# MMR diversification
 
 def mmr_rerank(
     ranked_df: pd.DataFrame,
@@ -134,9 +136,7 @@ def mmr_rerank(
         remaining = remaining.drop(remaining.index[best_pos]).reset_index(drop=True)
 
     result = pd.DataFrame(selected_rows).reset_index(drop=True)
-    # pd.DataFrame(list_of_Series) upcasts the whole row to one dtype ->
-    # candidate_idx silently becomes float64. Cast back or embedding_matrix[...]
-    # indexing blows up with an IndexError.
+
     result["candidate_idx"] = result["candidate_idx"].astype(int)
     return result
 
