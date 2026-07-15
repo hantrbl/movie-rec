@@ -37,40 +37,28 @@ def explain_recommendation(query_row: pd.Series, candidate_row: pd.Series, score
     }
 
 
-def format_explanation(explanation: dict) -> str:
-    parts = []
+def format_explanation(explanation: dict, rank: int | None = None) -> str:
+    header = f"#{rank}  " if rank else ""
+    header += f"{explanation['title']}  (score: {explanation['hybrid_score']})"
 
-    # Semantic signal
+    reasons = []
     sem = explanation["contributions"]["semantic_similarity"]
     if sem >= 0.7:
-        parts.append("very similar story and themes")
+        reasons.append(f"Very similar story & themes (semantic: {sem})")
     elif sem >= 0.5:
-        parts.append("semantic similarity")
+        reasons.append(f"Semantic similarity ({sem})")
 
-    # Genres
     if explanation["shared_genres"]:
-        parts.append(
-            f"shared genres: {', '.join(explanation['shared_genres'])}"
-        )
-
-    # Keywords
+        reasons.append(f"Shared genres: {', '.join(explanation['shared_genres'])}")
     if explanation["shared_keywords"]:
-        parts.append(
-            f"shared themes: {', '.join(explanation['shared_keywords'][:3])}"
-        )
-
-    # Director
+        reasons.append(f"Shared themes: {', '.join(explanation['shared_keywords'][:3])}")
     if explanation["same_director"]:
-        parts.append(
-            f"same director ({explanation['same_director']})"
-        )
-
-    # Quality
+        reasons.append(f"Same director: {explanation['same_director']}")
     if explanation["contributions"]["quality_score"] > 8:
-        parts.append("high-quality movie")
+        reasons.append("High-quality movie")
 
-    return (
-        f"{explanation['title']} -> recommended because of "
-        + "; ".join(parts)
-        + f" (hybrid score: {explanation['hybrid_score']})"
-    )
+    if not reasons:
+        reasons.append("Overall semantic closeness of the synopsis")
+
+    body = "\n".join(f"    • {r}" for r in reasons)
+    return f"{header}\n{body}"
