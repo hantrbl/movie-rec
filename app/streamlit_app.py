@@ -1,18 +1,3 @@
-"""
-Semantic Movie Discovery Engine — app Streamlit.
-
-Lance avec : streamlit run app/streamlit_app.py
-Nécessite que tous les notebooks (00 à 07) aient déjà été exécutés au moins
-une fois — cette app ne fait AUCUN appel API, elle ne fait que lire les
-fichiers produits dans data/processed/.
-
-UI : landing page -> flow en deux étapes (Preferences -> Results), cartes
-propres sans image, accent violet imposé entièrement en CSS (pas de
-.streamlit/config.toml — tous les endroits où Streamlit affiche du rouge par
-défaut, boutons "primary" et slider inclus, sont explicitement recolorés).
-Pas de mode sombre.
-"""
-
 import sys
 from pathlib import Path
 
@@ -29,10 +14,6 @@ PROCESSED_DIR = Path(__file__).parent.parent / "data" / "processed"
 
 st.set_page_config(page_title="Semantic Movie Discovery Engine", layout="wide")
 
-
-# ---------------------------------------------------------------------------
-# Chargement (mis en cache — ne s'exécute qu'une fois par session serveur)
-# ---------------------------------------------------------------------------
 
 @st.cache_resource
 def load_data():
