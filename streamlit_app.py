@@ -1,4 +1,18 @@
-import hashlib
+"""
+Semantic Movie Discovery Engine — app Streamlit.
+
+Lance avec : streamlit run app/streamlit_app.py
+Nécessite que tous les notebooks (00 à 07) aient déjà été exécutés au moins
+une fois — cette app ne fait AUCUN appel API, elle ne fait que lire les
+fichiers produits dans data/processed/.
+
+UI : landing page -> flow en deux étapes (Preferences -> Results), cartes
+propres sans image, accent violet imposé entièrement en CSS (pas de
+.streamlit/config.toml — tous les endroits où Streamlit affiche du rouge par
+défaut, boutons "primary" et slider inclus, sont explicitement recolorés).
+Pas de mode sombre.
+"""
+
 import sys
 from pathlib import Path
 
@@ -44,47 +58,46 @@ popularity = df["popularity"].values
 # ---------------------------------------------------------------------------
 # Session state
 # ---------------------------------------------------------------------------
+# step: 0 = landing, 1 = preferences, 2 = results
 
 if "step" not in st.session_state:
-    st.session_state.step = 1
-if "dark_mode" not in st.session_state:
-    st.session_state.dark_mode = False
+    st.session_state.step = 0
 if "search_mode" not in st.session_state:
-    st.session_state.search_mode = "Par vibe (texte libre)"
+    st.session_state.search_mode = "By vibe"
 if "discovery_label" not in st.session_state:
     st.session_state.discovery_label = "Balanced"
 
 profile_map = {"Safe": "safe", "Balanced": "balanced", "Hidden gems": "hidden_gems"}
 profile = profile_map[st.session_state.discovery_label]
 discovery_caption = {
-    "Safe": "Recommandations consensuelles, proches du mainstream.",
-    "Balanced": "Compromis pertinence / découverte.",
-    "Hidden gems": "Favorise des films de qualité mais moins connus.",
+    "Safe": "Consensus picks, close to mainstream.",
+    "Balanced": "Trade-off between relevance and discovery.",
+    "Hidden gems": "Favors quality films that are less well-known.",
 }[st.session_state.discovery_label]
 
 
 # ---------------------------------------------------------------------------
-# Thème + CSS
+# Theme tokens + CSS
 # ---------------------------------------------------------------------------
+# No .streamlit/config.toml — everything is recolored via CSS instead,
+# including Streamlit's own default-red widgets (buttons, slider).
 
-LIGHT = dict(
+TOKENS = dict(
     ink="#17151F", dim="#6B6875", faint="#9C98A8", border="#E4E1EC",
     page1="#FAF9FC", page2="#FFFFFF", surface="#FFFFFF",
     accent="#7C5CFC", accent_soft="#EFE9FE", accent_ink="#4A2FAE",
 )
-DARK = dict(
-    ink="#F1EEFB", dim="#B4AFC7", faint="#7A7590", border="#332F44",
-    page1="#141225", page2="#0E0C18", surface="#1C1930",
-    accent="#9C7CFF", accent_soft="#2A2147", accent_ink="#C9B6FF",
-)
-theme = DARK if st.session_state.dark_mode else LIGHT
 
 root_vars = f"""
 :root {{
-  --ink:{theme['ink']}; --dim:{theme['dim']}; --faint:{theme['faint']}; --border:{theme['border']};
-  --accent:{theme['accent']}; --accent-soft:{theme['accent_soft']}; --accent-ink:{theme['accent_ink']};
-  --page1:{theme['page1']}; --page2:{theme['page2']}; --surface:{theme['surface']};
+  --ink:{TOKENS['ink']}; --dim:{TOKENS['dim']}; --faint:{TOKENS['faint']}; --border:{TOKENS['border']};
+  --accent:{TOKENS['accent']}; --accent-soft:{TOKENS['accent_soft']}; --accent-ink:{TOKENS['accent_ink']};
+  --page1:{TOKENS['page1']}; --page2:{TOKENS['page2']}; --surface:{TOKENS['surface']};
   --r-lg:8px; --r-md:6px; --r-sm:4px;
+  /* Streamlit's own theme variable — several native widgets (slider,
+     focus rings, spinners) read this directly, so redefining it here
+     recolors them without touching .streamlit/config.toml. */
+  --primary-color:{TOKENS['accent']};
 }}
 """
 
@@ -92,7 +105,7 @@ STATIC_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
 .stApp { background: var(--page2); color: var(--ink); font-family:'Inter',sans-serif; }
-.block-container { max-width: 980px; padding-top: 1.5rem; }
+.block-container { max-width: 1100px; padding-top: 1.5rem; }
 h1,h2,h3,h4 { color: var(--ink); font-family:'Inter',sans-serif; }
 [data-testid="stCaptionContainer"] { color: var(--faint) !important; }
 
@@ -115,6 +128,9 @@ h1,h2,h3,h4 { color: var(--ink); font-family:'Inter',sans-serif; }
 .helper { font-size:12.5px; color:var(--faint); margin-top:0.5rem; font-style:italic; }
 .page-title { font-size:1.9rem; font-weight:700; letter-spacing:-0.02em; margin: 0.4rem 0 1.2rem; }
 
+/* Streamlit's default accent is red (#FF4B4B). Without a config.toml theme,
+   every place that red shows up is overridden explicitly below instead. */
+
 /* buttons */
 div[data-testid="stButton"] > button {
   border-radius: var(--r-md) !important; font-weight:600 !important; font-family:'Inter',sans-serif !important;
@@ -122,8 +138,14 @@ div[data-testid="stButton"] > button {
 button[data-testid="baseButton-primary"] {
   background: var(--accent) !important; border: 1.5px solid var(--accent) !important; color:#fff !important;
 }
+button[data-testid="baseButton-primary"]:hover {
+  background: var(--accent-ink) !important; border-color: var(--accent-ink) !important;
+}
 button[data-testid="baseButton-secondary"] {
   background: transparent !important; border: 1.5px solid var(--border) !important; color: var(--ink) !important;
+}
+button[data-testid="baseButton-secondary"]:hover {
+  border-color: var(--accent) !important; color: var(--accent-ink) !important;
 }
 
 /* inputs */
@@ -132,42 +154,47 @@ div[data-testid="stTextInput"] input, div[data-baseweb="select"] > div {
   background: var(--surface) !important; color: var(--ink) !important;
 }
 div[data-testid="stTextInput"] input { font-style: italic; }
+div[data-testid="stTextInput"] input:focus,
+div[data-baseweb="select"] > div:focus-within {
+  border-color: var(--accent) !important; box-shadow: 0 0 0 1px var(--accent) !important;
+}
+li[data-baseweb="menu-item"]:hover, li[aria-selected="true"] {
+  background: var(--accent-soft) !important; color: var(--accent-ink) !important;
+}
 
-/* slider (discovery level) */
-div[data-testid="stSlider"] [role="slider"] { background-color: var(--accent) !important; border-color: var(--accent) !important; }
-div[data-testid="stSlider"] div[data-baseweb="slider"] > div > div { background: var(--accent) !important; }
+/* discovery level slider — every red-prone piece, explicitly */
+div[data-testid="stSlider"] [data-baseweb="slider"] div[role="slider"] {
+  background-color: var(--accent) !important; border-color: var(--accent) !important;
+}
+div[data-testid="stSlider"] [data-baseweb="slider"] > div { background: var(--border) !important; }
+div[data-testid="stSlider"] [data-baseweb="slider"] > div > div { background: var(--accent) !important; }
+div[data-testid="stSlider"] [data-baseweb="slider"] div[role="slider"] div { background-color: var(--accent) !important; }
+div[data-testid="stThumbValue"] { color: var(--accent) !important; font-weight:600; }
+div[data-testid="stTickBarMin"], div[data-testid="stTickBarMax"] { color: var(--faint) !important; }
 
-/* preferences panel */
+/* bordered panels (preferences box, hero box) */
 div[data-testid="stVerticalBlockBorderWrapper"] {
   background: var(--page1); border: 1px solid var(--border) !important; border-radius: var(--r-lg) !important;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 1.2rem;
 }
 
-/* recommendation cards */
-.reco-card { border:1px solid var(--border); border-radius: var(--r-lg); overflow:hidden; background:var(--surface); margin-bottom:1.2rem; }
-.poster { position:relative; aspect-ratio:16/9; }
-.poster .decade-pill, .poster .score-pill {
-  position:absolute; top:10px; font-family:'IBM Plex Mono',monospace; font-size:11px; padding:0.22rem 0.5rem; border-radius: var(--r-sm);
-}
-.poster .decade-pill { left:10px; background:rgba(255,255,255,0.88); color:#17151F; }
-.poster .score-pill { right:10px; background:rgba(0,0,0,0.5); color:#fff; backdrop-filter:blur(3px); }
-.poster.shape-ring::after { content:""; position:absolute; left:50%; top:36%; width:54px; height:54px;
-  border:2px solid rgba(255,255,255,0.55); border-radius:50%; transform:translate(-50%,-50%); box-shadow:0 0 24px rgba(255,255,255,0.22); }
-.poster.shape-horizon::before { content:""; position:absolute; left:0; right:0; bottom:30%; height:1px; background:rgba(255,255,255,0.4); }
-.poster.shape-horizon::after { content:""; position:absolute; left:50%; bottom:16%; width:8px; height:22px;
-  background:rgba(0,0,0,0.55); border-radius:3px 3px 0 0; transform:translateX(-50%); }
-.poster.shape-swirl::after { content:""; position:absolute; inset:10px; border-radius:50%; border:1px solid rgba(255,255,255,0.28); }
-.poster.shape-craters::before { content:""; position:absolute; inset:0;
-  background-image:
-    radial-gradient(9px 9px at 28% 34%, rgba(0,0,0,0.28), transparent),
-    radial-gradient(13px 13px at 64% 55%, rgba(0,0,0,0.22), transparent),
-    radial-gradient(7px 7px at 48% 72%, rgba(0,0,0,0.24), transparent); }
+/* landing / hero */
+.hero-eyebrow { text-align:center; font-family:'IBM Plex Mono',monospace; font-size:11px; letter-spacing:0.24em;
+  text-transform:uppercase; color:var(--faint); margin: 0.6rem 0 0.8rem; }
+.hero-title { text-align:center; font-size:3rem; font-weight:700; letter-spacing:-0.02em; margin:0; }
+.hero-tagline { text-align:center; font-size:1.05rem; color:var(--dim); margin: 0.6rem 0 1.6rem; }
 
-.card-body { padding: 1rem 1.1rem 1.15rem; }
-.card-body h4 { font-size:1.05rem; font-weight:700; margin:0 0 0.45rem; }
+/* recommendation cards — clean, no image */
+.reco-card { border:1px solid var(--border); border-radius: var(--r-lg); background:var(--surface);
+  padding: 1.1rem 1.2rem 1.2rem; margin-bottom:1.2rem; height:100%; }
+.card-top { display:flex; align-items:center; gap:8px; margin-bottom:0.7rem; }
+.decade-tag, .score-tag { font-family:'IBM Plex Mono',monospace; font-size:11px; padding:0.2rem 0.5rem; border-radius: var(--r-sm); }
+.decade-tag { background:var(--page1); color:var(--dim); border:1px solid var(--border); }
+.score-tag { background:var(--accent-soft); color:var(--accent-ink); }
+.reco-card h4 { font-size:1.05rem; font-weight:700; margin:0 0 0.5rem; }
 .genres { display:flex; gap:0.35rem; margin-bottom:0.7rem; flex-wrap:wrap; }
 .genres span { font-size:11px; color:var(--dim); border:1px solid var(--border); border-radius: var(--r-sm); padding:0.15rem 0.5rem; }
-.detail-text { font-size:12.5px; color:var(--dim); line-height:1.5; margin:0 0 0.75rem; }
+.detail-text { font-size:12.5px; color:var(--dim); line-height:1.5; margin:0 0 0.85rem; }
 .score-row { display:flex; align-items:center; gap:10px; }
 .score-row span { font-family:'IBM Plex Mono',monospace; font-size:11.5px; color:var(--faint); white-space:nowrap; }
 .bar { flex:1; height:5px; background:var(--border); border-radius:3px; position:relative; }
@@ -180,58 +207,72 @@ st.markdown(f"<style>{root_vars}{STATIC_CSS}</style>", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
-# Nav bar
+# Nav bar (shown on every step)
 # ---------------------------------------------------------------------------
 
-nav_l, nav_r = st.columns([6, 1])
-with nav_l:
-    st.markdown(
-        '<div class="logo">Cine<span class="brand">Reco</span></div>'
-        '<div class="logo-sub">Semantic Movie Discovery Engine</div>',
-        unsafe_allow_html=True,
-    )
-with nav_r:
-    st.toggle("Dark", key="dark_mode", label_visibility="visible")
-
+st.markdown(
+    '<div class="logo">Cine<span class="brand">Reco</span></div>'
+    '<div class="logo-sub">Semantic Movie Discovery Engine</div>',
+    unsafe_allow_html=True,
+)
 st.markdown("<br>", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
-# ÉTAPE 1 — Préférences
+# STEP 0 — Landing
 # ---------------------------------------------------------------------------
 
-if st.session_state.step == 1:
+if st.session_state.step == 0:
+    st.write("")
+    _, mid, _ = st.columns([1, 2, 1])
+    with mid:
+        with st.container(border=True):
+            st.write("")
+            st.markdown('<div class="hero-eyebrow">Semantic Movie Discovery Engine</div>', unsafe_allow_html=True)
+            st.markdown('<h1 class="hero-title">CineReco</h1>', unsafe_allow_html=True)
+            st.markdown('<p class="hero-tagline">Find your next movie</p>', unsafe_allow_html=True)
+            if st.button("Let's get started!", type="primary", use_container_width=True):
+                st.session_state.step = 1
+                st.rerun()
+            st.write("")
+
+
+# ---------------------------------------------------------------------------
+# STEP 1 — Preferences
+# ---------------------------------------------------------------------------
+
+elif st.session_state.step == 1:
     st.markdown(
-        '<div class="step-badge">1 · Préférences</div>'
+        '<div class="step-badge">1 · Preferences</div>'
         '<div class="progress"><i class="on"></i><i></i></div>',
         unsafe_allow_html=True,
     )
-    st.markdown('<h1 class="page-title">Règle ta recherche</h1>', unsafe_allow_html=True)
-    st.caption("Choisis comment CineReco doit chercher ton prochain film.")
+    st.markdown('<h1 class="page-title">Tune your search</h1>', unsafe_allow_html=True)
+    st.caption("Choose how CineReco should look for your next movie.")
 
     with st.container(border=True):
-        st.markdown('<div class="block-label">Mode de recherche</div>', unsafe_allow_html=True)
+        st.markdown('<div class="block-label">Search mode</div>', unsafe_allow_html=True)
         mc1, mc2 = st.columns(2)
         with mc1:
             if st.button(
-                "✦  Par vibe",
+                "✦  By vibe",
                 key="mode_vibe",
-                type="primary" if st.session_state.search_mode.startswith("Par vibe") else "secondary",
+                type="primary" if st.session_state.search_mode == "By vibe" else "secondary",
                 use_container_width=True,
             ):
-                st.session_state.search_mode = "Par vibe (texte libre)"
+                st.session_state.search_mode = "By vibe"
                 st.rerun()
-            st.caption("Décris une ambiance, une émotion, un pitch — en texte libre.")
+            st.caption("Describe a mood, an emotion, a pitch — in free text.")
         with mc2:
             if st.button(
-                "🎞  Par titre",
+                "🎞  By title",
                 key="mode_title",
-                type="primary" if st.session_state.search_mode == "Par titre" else "secondary",
+                type="primary" if st.session_state.search_mode == "By title" else "secondary",
                 use_container_width=True,
             ):
-                st.session_state.search_mode = "Par titre"
+                st.session_state.search_mode = "By title"
                 st.rerun()
-            st.caption("Pars d'un film que tu as déjà aimé.")
+            st.caption("Start from a movie you already loved.")
 
         st.markdown('<div class="block-label">Discovery level</div>', unsafe_allow_html=True)
         st.select_slider("Discovery level", options=["Safe", "Balanced", "Hidden gems"],
@@ -239,43 +280,43 @@ if st.session_state.step == 1:
         st.markdown(f'<div class="helper">{discovery_caption}</div>', unsafe_allow_html=True)
 
     st.write("")
-    if st.button("Continuer vers la recherche →", type="primary", use_container_width=True):
+    if st.button("Continue to search →", type="primary", use_container_width=True):
         st.session_state.step = 2
         st.rerun()
 
 
 # ---------------------------------------------------------------------------
-# ÉTAPE 2 — Résultats
+# STEP 2 — Results
 # ---------------------------------------------------------------------------
 
 else:
     top_l, top_r = st.columns([4, 1])
     with top_l:
         st.markdown(
-            '<div class="step-badge">2 · Résultats</div>'
+            '<div class="step-badge">2 · Results</div>'
             f'<div class="settings-chip">{st.session_state.search_mode} · {st.session_state.discovery_label} discovery</div>',
             unsafe_allow_html=True,
         )
     with top_r:
-        if st.button("✎ Modifier", use_container_width=True):
+        if st.button("✎ Edit", use_container_width=True):
             st.session_state.step = 1
             st.rerun()
 
-    st.markdown('<h1 class="page-title">Trouve ton prochain film</h1>', unsafe_allow_html=True)
+    st.markdown('<h1 class="page-title">Find your next movie</h1>', unsafe_allow_html=True)
 
     query_idx = None
     query_row = None
     query_embedding_override = None
 
-    if st.session_state.search_mode == "Par titre":
-        title_choice = st.selectbox("Choisis un film", options=sorted(df["title"].tolist()))
+    if st.session_state.search_mode == "By title":
+        title_choice = st.selectbox("Choose a movie", options=sorted(df["title"].tolist()))
         if title_choice:
             query_idx = int(df.index[df["title"] == title_choice][0])
             query_row = df.iloc[query_idx]
     else:
         vibe_text = st.text_input(
-            "Décris l'ambiance que tu cherches",
-            placeholder="un film contemplatif et mélancolique sur la solitude dans l'espace",
+            "Describe the mood you're after",
+            placeholder="a contemplative, melancholic film about solitude in space",
         )
         if vibe_text:
             query_embedding_override = model.encode([vibe_text])[0]
@@ -319,46 +360,32 @@ else:
 
     if results is not None:
         st.markdown(
-            f'<div class="block-label" style="margin-top:1.8rem;">Recommandations · {len(results)} résultats</div>',
+            f'<div class="block-label" style="margin-top:1.8rem;">Recommendations · {len(results)} results</div>',
             unsafe_allow_html=True,
         )
 
-        PALETTE = [
-            ("#0B1830", "#060912"), ("#5B2313", "#170805"), ("#1D504B", "#082220"), ("#3B404B", "#101218"),
-            ("#2A1B4A", "#120A24"), ("#3A2B12", "#150F06"), ("#122A3A", "#060F17"), ("#401B34", "#180A14"),
-        ]
-        SHAPES = ["shape-ring", "shape-horizon", "shape-swirl", "shape-craters"]
-
-        def poster_style(title: str):
-            h = int(hashlib.md5(title.encode("utf-8")).hexdigest(), 16)
-            c1, c2 = PALETTE[h % len(PALETTE)]
-            shape = SHAPES[(h // len(PALETTE)) % len(SHAPES)]
-            return c1, c2, shape
-
         def render_card(title, decade, score, detail_html):
-            c1, c2, shape = poster_style(str(title))
             pct = max(0.0, min(1.0, float(score))) * 100
             return f"""
             <div class="reco-card">
-              <div class="poster {shape}" style="background:linear-gradient(180deg, {c1}, {c2});">
-                <span class="decade-pill">{decade}</span>
-                <span class="score-pill">score {score:.2f}</span>
+              <div class="card-top">
+                <span class="decade-tag">{decade}</span>
+                <span class="score-tag">score {score:.2f}</span>
               </div>
-              <div class="card-body">
-                <h4>{title}</h4>
-                {detail_html}
-                <div class="score-row">
-                  <span>{score:.2f}</span>
-                  <div class="bar"><i style="width:{pct:.0f}%"></i><div class="dot" style="left:{pct:.0f}%"></div></div>
-                </div>
+              <h4>{title}</h4>
+              {detail_html}
+              <div class="score-row">
+                <span>{score:.2f}</span>
+                <div class="bar"><i style="width:{pct:.0f}%"></i><div class="dot" style="left:{pct:.0f}%"></div></div>
               </div>
             </div>
             """
 
-        cols = st.columns(2)
+        n_cols = 3
+        cols = st.columns(n_cols)
         for i, (_, score_row) in enumerate(results.iterrows()):
             candidate_row = df.iloc[int(score_row["candidate_idx"])]
-            with cols[i % 2]:
+            with cols[i % n_cols]:
                 if query_row is not None:
                     explanation = explain_recommendation(query_row, candidate_row, score_row)
                     detail_html = f'<p class="detail-text">{format_explanation(explanation)}</p>'
