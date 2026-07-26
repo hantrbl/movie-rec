@@ -1,3 +1,4 @@
+import re
 import sys
 from pathlib import Path
 
@@ -6,14 +7,13 @@ import pandas as pd
 import streamlit as st
 from sentence_transformers import SentenceTransformer
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+sys.path.insert(0, str(Path(__file__).parent / "src"))
 from ranking import build_metadata_matrix, recommend, DISCOVERY_PROFILES
 from explainability import explain_recommendation, format_explanation
 
-PROCESSED_DIR = Path(__file__).parent.parent / "data" / "processed"
+PROCESSED_DIR = Path(__file__).parent / "data" / "processed"
 
 st.set_page_config(page_title="Semantic Movie Discovery Engine", layout="wide")
-
 
 @st.cache_resource
 def load_data():
@@ -57,12 +57,6 @@ discovery_caption = {
 }[st.session_state.discovery_label]
 
 
-# ---------------------------------------------------------------------------
-# Theme tokens + CSS
-# ---------------------------------------------------------------------------
-# No .streamlit/config.toml — everything is recolored via CSS instead,
-# including Streamlit's own default-red widgets (buttons, slider).
-
 TOKENS = dict(
     ink="#17151F", dim="#6B6875", faint="#9C98A8", border="#E4E1EC",
     page1="#FAF9FC", page2="#FFFFFF", surface="#FFFFFF",
@@ -86,7 +80,8 @@ STATIC_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
 .stApp { background: var(--page2); color: var(--ink); font-family:'Inter',sans-serif; }
-.block-container { max-width: 1100px; padding-top: 1.5rem; }
+.block-container { max-width: 1100px; padding-top: 3.5rem; }
+header[data-testid="stHeader"] { background: var(--page2) !important; }
 h1,h2,h3,h4 { color: var(--ink); font-family:'Inter',sans-serif; }
 [data-testid="stCaptionContainer"] { color: var(--faint) !important; }
 
@@ -176,9 +171,7 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .genres { display:flex; gap:0.35rem; margin-bottom:0.7rem; flex-wrap:wrap; }
 .genres span { font-size:11px; color:var(--dim); border:1px solid var(--border); border-radius: var(--r-sm); padding:0.15rem 0.5rem; }
 .detail-text { font-size:12.5px; color:var(--dim); line-height:1.5; margin:0 0 0.85rem; }
-.score-row { display:flex; align-items:center; gap:10px; }
-.score-row span { font-family:'IBM Plex Mono',monospace; font-size:11.5px; color:var(--faint); white-space:nowrap; }
-.bar { flex:1; height:5px; background:var(--border); border-radius:3px; position:relative; }
+.bar { height:5px; background:var(--border); border-radius:3px; position:relative; margin-top:0.3rem; }
 .bar i { position:absolute; left:0; top:0; height:100%; border-radius:3px; background:var(--accent); }
 .bar .dot { position:absolute; top:50%; width:10px; height:10px; background:var(--accent); border:2px solid var(--surface);
   border-radius:50%; transform:translate(-50%,-50%); }
@@ -186,22 +179,12 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 
 st.markdown(f"<style>{root_vars}{STATIC_CSS}</style>", unsafe_allow_html=True)
 
-
-# ---------------------------------------------------------------------------
-# Nav bar (shown on every step)
-# ---------------------------------------------------------------------------
-
 st.markdown(
     '<div class="logo">Cine<span class="brand">Reco</span></div>'
     '<div class="logo-sub">Semantic Movie Discovery Engine</div>',
     unsafe_allow_html=True,
 )
 st.markdown("<br>", unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------------------------
-# STEP 0 — Landing
-# ---------------------------------------------------------------------------
 
 if st.session_state.step == 0:
     st.write("")
@@ -320,11 +303,14 @@ else:
             vmin, vmax = v.min(), v.max()
             return np.zeros_like(v) if vmax - vmin < 1e-9 else (v - vmin) / (vmax - vmin)
 
+        catalog_quality = _normalize(quality_scores)
+        catalog_popularity = _normalize(np.log1p(popularity))
+
         weights = DISCOVERY_PROFILES[profile]
         score = (
             (weights["w_semantic"] + weights["w_metadata"]) * _normalize(sem)
-            + weights["w_quality"] * _normalize(quality)
-            - weights["popularity_penalty"] * _normalize(pop)
+            + weights["w_quality"] * catalog_quality[candidate_idx]
+            - weights["popularity_penalty"] * catalog_popularity[candidate_idx]
         )
         ranked = pd.DataFrame({
             "candidate_idx": candidate_idx, "semantic_sim": sem, "metadata_sim": np.zeros_like(sem),
@@ -351,16 +337,20 @@ else:
             <div class="reco-card">
               <div class="card-top">
                 <span class="decade-tag">{decade}</span>
-                <span class="score-tag">score {score:.2f}</span>
+                <span class="score-tag">{pct:.0f}% match</span>
               </div>
               <h4>{title}</h4>
               {detail_html}
-              <div class="score-row">
-                <span>{score:.2f}</span>
-                <div class="bar"><i style="width:{pct:.0f}%"></i><div class="dot" style="left:{pct:.0f}%"></div></div>
-              </div>
+              <div class="bar"><i style="width:{pct:.0f}%"></i><div class="dot" style="left:{pct:.0f}%"></div></div>
             </div>
             """
+
+        def clean_explanation(text, title):
+            """format_explanation() leads with '{title} (score: X.XXX) • ' —
+            both the title and the score are already shown elsewhere on the
+            card, so strip that redundant prefix instead of repeating it."""
+            prefix = re.match(rf"^{re.escape(title)}\s*\(score:[^)]*\)\s*•\s*", text)
+            return text[prefix.end():] if prefix else text
 
         n_cols = 3
         cols = st.columns(n_cols)
@@ -369,7 +359,8 @@ else:
             with cols[i % n_cols]:
                 if query_row is not None:
                     explanation = explain_recommendation(query_row, candidate_row, score_row)
-                    detail_html = f'<p class="detail-text">{format_explanation(explanation)}</p>'
+                    text = clean_explanation(format_explanation(explanation), candidate_row["title"])
+                    detail_html = f'<p class="detail-text">{text}</p>'
                 else:
                     genres = candidate_row["genres"] if isinstance(candidate_row["genres"], list) else []
                     detail_html = '<div class="genres">' + "".join(f"<span>{g}</span>" for g in genres) + "</div>"
