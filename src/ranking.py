@@ -83,14 +83,15 @@ def compute_hybrid_scores(
     quality = quality_scores[candidate_idx]
     pop = popularity[candidate_idx]
 
+    catalog_quality = _normalize(quality_scores)
     # Normalize popularity using the whole catalog
     catalog_popularity = _normalize(np.log1p(popularity))
     pop_penalty = catalog_popularity[candidate_idx]
 
     score = (
         weights["w_semantic"] * _normalize(sem)
-        + weights["w_metadata"] * _normalize(meta)
-        + weights["w_quality"] * _normalize(quality)
+        + weights["w_metadata"] * meta
+        + weights["w_quality"] * catalog_quality[candidate_idx]
         - weights["popularity_penalty"] * pop_penalty
     )
 
